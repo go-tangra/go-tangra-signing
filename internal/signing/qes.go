@@ -87,6 +87,9 @@ func (s *Service) prepareQES(ctx context.Context, subj authz.Subjects, signerID 
 	if err := refusal(sub, all, sg, now); err != nil {
 		return QESPrepared{}, err
 	}
+	if err := certRefusal(sub, all, sg, qesUsed(chain[0])); err != nil {
+		return QESPrepared{}, err // refused before the card is asked to sign
+	}
 	p, err := s.check(sub, all, sg, Input{Values: in.Values, Signature: in.Signature})
 	if err != nil {
 		return QESPrepared{}, err
@@ -201,14 +204,18 @@ func (s *Service) completeQES(ctx context.Context, subj authz.Subjects, signerID
 		if err := refusal(sub, all, sg, now); err != nil {
 			return err
 		}
+		if err := certRefusal(sub, all, sg, qesUsed(chain[0])); err != nil {
+			return err
+		}
 		if sub.CurrentVersion != q.BasedOnVersion {
 			return apperr.DocumentChanged
 		}
 		if err := tx.MarkQESUsed(ctx, subj.TenantID, q.ID, now); err != nil {
 			return err
 		}
+		u := qesUsed(chain[0])
 		c, err = s.commit(ctx, tx, subj, sub, all, sg, finished{pdf: pdf, values: values, method: store.MethodQES,
-			subject: chain[0].Subject.CommonName, serial: chain[0].SerialNumber.Text(16), issuer: chain[0].Issuer.CommonName,
+			subject: chain[0].Subject.CommonName, serial: u.serial, issuer: u.issuer,
 			ip: ip, ua: ua}, now)
 		return err
 	})
@@ -218,6 +225,11 @@ func (s *Service) completeQES(ctx context.Context, subj authz.Subjects, signerID
 	}
 	_ = s.d.Blob.Delete(context.WithoutCancel(ctx), q.PreparedKey)
 	return s.after(ctx, subj, c, store.MethodQES), nil
+}
+
+// qesUsed identifies a card/USB certificate as recorded on the signer.
+func qesUsed(leaf *x509.Certificate) used {
+	return used{method: store.MethodQES, issuer: leaf.Issuer.CommonName, serial: leaf.SerialNumber.Text(16)}
 }
 
 func (s *Service) read(ctx context.Context, key string) ([]byte, error) {

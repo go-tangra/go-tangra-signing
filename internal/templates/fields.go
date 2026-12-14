@@ -28,6 +28,9 @@ var (
 	fieldIDRE  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 
+// partyMethods are the signing methods a party may require ("" is any).
+var partyMethods = map[string]bool{"": true, store.MethodQES: true, store.MethodLocal: true}
+
 // geometry tolerance for rounding in the browser.
 const eps = 1e-6
 
@@ -39,7 +42,8 @@ func ValidateParties(parties []store.Party, max int) error {
 	keys, names := map[string]bool{}, map[string]bool{}
 	for _, p := range parties {
 		name := strings.TrimSpace(p.Name)
-		if !partyKeyRE.MatchString(p.Key) || name == "" || len(name) > 80 || keys[p.Key] || names[strings.ToLower(name)] {
+		if !partyKeyRE.MatchString(p.Key) || name == "" || len(name) > 80 || keys[p.Key] || names[strings.ToLower(name)] ||
+			!partyMethods[p.Method] || len([]rune(p.Hint)) > 120 || strings.ContainsAny(p.Hint, "\r\n\t") {
 			return apperr.InvalidField.WithField("parties")
 		}
 		keys[p.Key], names[strings.ToLower(name)] = true, true

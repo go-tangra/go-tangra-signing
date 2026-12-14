@@ -155,7 +155,7 @@ func (s *Service) moduleSend(ctx context.Context, subj authz.Subjects, sender, i
 		return err
 	}
 	s.record(ctx, subj, audit.SubmissionSend, audit.SubjectSubmission, id, audit.OutcomeOK, "", map[string]any{"invited": len(invited)})
-	s.Invite(ctx, sub, invited, mail.Invitation)
+	s.Invite(ctx, sub, invited, mail.Invitation, "")
 	return nil
 }
 

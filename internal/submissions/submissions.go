@@ -283,14 +283,26 @@ func (s *Service) signers(ctx context.Context, tenant string, sub store.Submissi
 	for _, p := range parties {
 		known[p.Key] = true
 	}
-	seenParty, seenUser, ids := map[string]bool{}, map[string]bool{}, make([]string, 0, len(in))
+	// One person may hold several slots (a manager signing twice with
+	// different certificates); each signature must then use another
+	// certificate, so at most one of their slots may require the personal
+	// system certificate (a person has only one).
+	seenParty, seenUser, localSlots, ids := map[string]bool{}, map[string]bool{}, map[string]int{}, make([]string, 0, len(in))
 	for _, sg := range in {
-		if !known[sg.Party] || seenParty[sg.Party] || sg.UserID == "" || seenUser[sg.UserID] ||
+		if !known[sg.Party] || seenParty[sg.Party] || sg.UserID == "" ||
 			(sg.Position != nil && (*sg.Position < 0 || *sg.Position > 1000)) {
 			return nil, apperr.InvalidSigner.WithField("signers")
 		}
-		seenParty[sg.Party], seenUser[sg.UserID] = true, true
-		ids = append(ids, sg.UserID)
+		if store.PartyOf(parties, sg.Party).Method == store.MethodLocal {
+			if localSlots[sg.UserID]++; localSlots[sg.UserID] > 1 {
+				return nil, apperr.InvalidSigner.WithField("signers").WithDetail(map[string]any{"user_id": sg.UserID, "reason": "one_system_certificate"})
+			}
+		}
+		seenParty[sg.Party] = true
+		if !seenUser[sg.UserID] {
+			seenUser[sg.UserID] = true
+			ids = append(ids, sg.UserID)
+		}
 	}
 	found, err := s.d.Contacts.Contacts(ctx, tenant, ids)
 	if err != nil {
@@ -437,12 +449,19 @@ func (s *Service) SenderName(ctx context.Context, sub store.Submission) string {
 }
 
 // Invite e-mails the given signers (key: invitation or next_signer) and
-// refreshes their inboxes. Called after the transaction committed.
-func (s *Service) Invite(ctx context.Context, sub store.Submission, signers []store.Signer, key string) {
+// refreshes their inboxes. Called after the transaction committed. A person
+// holding several of the slots gets one e-mail (linking the first slot), and
+// quietUserID (the signer who just signed their previous slot and continues
+// on the page) none; every slot still refreshes the inbox.
+func (s *Service) Invite(ctx context.Context, sub store.Submission, signers []store.Signer, key, quietUserID string) {
 	sender := s.SenderName(ctx, sub)
+	mailed := map[string]bool{quietUserID: quietUserID != ""}
 	for _, sg := range signers {
-		vars := map[string]string{"document": sub.Name, "sender": sender, "signer": sg.Name, "link": s.d.Mail.SignLink(sg.ID)}
-		s.Mailed(ctx, sub, sg, key, s.d.Mail.Send(ctx, sub.TenantID, key, sg.Email, vars, sub.ID))
+		if !mailed[sg.UserID] {
+			mailed[sg.UserID] = true
+			vars := map[string]string{"document": sub.Name, "sender": sender, "signer": sg.Name, "link": s.d.Mail.SignLink(sg.ID)}
+			s.Mailed(ctx, sub, sg, key, s.d.Mail.Send(ctx, sub.TenantID, key, sg.Email, vars, sub.ID))
+		}
 		s.d.Events.InboxChanged(ctx, sub.TenantID, sg.UserID, events.InboxPayload{SignerID: sg.ID, SubmissionID: sub.ID, State: "to_sign"})
 	}
 }
@@ -475,10 +494,12 @@ func (s *Service) Mailed(ctx context.Context, sub store.Submission, sg store.Sig
 // the same variables plus the recipient's name. Failures are recorded on
 // signers only.
 func (s *Service) Broadcast(ctx context.Context, sub store.Submission, signers []store.Signer, key string, vars map[string]string, skipUserID string) {
+	sent := map[string]bool{skipUserID: true} // one mail per person, even with several slots
 	for _, sg := range signers {
-		if sg.UserID == skipUserID {
+		if sent[sg.UserID] {
 			continue
 		}
+		sent[sg.UserID] = true
 		v := clone(vars)
 		v["recipient"], v["link"] = sg.Name, s.d.Mail.SubmissionLink(sub.ID)
 		s.Mailed(ctx, sub, sg, key, s.d.Mail.Send(ctx, sub.TenantID, key, sg.Email, v, sub.ID))
@@ -544,7 +565,7 @@ func (s *Service) Send(ctx context.Context, subj authz.Subjects, id string) (Det
 		return Detail{}, err
 	}
 	s.record(ctx, subj, audit.SubmissionSend, audit.SubjectSubmission, id, audit.OutcomeOK, "", map[string]any{"invited": len(invited)})
-	s.Invite(ctx, sub, invited, mail.Invitation)
+	s.Invite(ctx, sub, invited, mail.Invitation, "")
 	return s.Get(ctx, subj, id)
 }
 
@@ -789,7 +810,7 @@ func (s *Service) Resend(ctx context.Context, subj authz.Subjects, id, signerID 
 		return Detail{}, err
 	}
 	s.record(ctx, subj, audit.SubmissionResend, audit.SubjectSigner, signerID, audit.OutcomeOK, "", nil)
-	s.Invite(ctx, sub, []store.Signer{target}, mail.Invitation)
+	s.Invite(ctx, sub, []store.Signer{target}, mail.Invitation, "")
 	return s.Get(ctx, subj, id)
 }
 
@@ -816,8 +837,17 @@ func (s *Service) ReplaceSigner(ctx context.Context, subj authz.Subjects, id, si
 		if repl.Final() {
 			return apperr.SignerFinal
 		}
-		if repl.UserID == userID || slices.Contains(userIDs(signers), userID) {
+		if repl.UserID == userID {
 			return apperr.InvalidSigner.WithField("user_id")
+		}
+		// The new person may already hold another slot, unless both need
+		// their (single) system certificate.
+		if store.PartyOf(sub.Parties, repl.Party).Method == store.MethodLocal {
+			for _, o := range signers {
+				if o.UserID == userID && store.PartyOf(sub.Parties, o.Party).Method == store.MethodLocal {
+					return apperr.InvalidSigner.WithField("user_id").WithDetail(map[string]any{"reason": "one_system_certificate"})
+				}
+			}
 		}
 		found, err := s.d.Contacts.Contacts(ctx, subj.TenantID, []string{userID})
 		if err != nil {
@@ -854,7 +884,7 @@ func (s *Service) ReplaceSigner(ctx context.Context, subj authz.Subjects, id, si
 	}
 	s.record(ctx, subj, audit.SubmissionSignerReplace, audit.SubjectSigner, signerID, audit.OutcomeOK, "", nil)
 	if reinvite {
-		s.Invite(ctx, sub, []store.Signer{repl}, mail.Invitation)
+		s.Invite(ctx, sub, []store.Signer{repl}, mail.Invitation, "")
 	}
 	return s.Get(ctx, subj, id)
 }

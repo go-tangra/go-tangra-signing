@@ -20,6 +20,10 @@ func TestValidatePartiesAndAllTypes(t *testing.T) {
 	if err := ValidateParties(twoParties, 50); err != nil {
 		t.Fatal(err)
 	}
+	if err := ValidateParties([]store.Party{{Key: "p1", Name: "Manager", Method: store.MethodLocal},
+		{Key: "p2", Name: "Manager (company)", Method: store.MethodQES, Hint: "company USB token"}}, 50); err != nil {
+		t.Fatalf("required methods: %v", err)
+	}
 	for name, p := range map[string][]store.Party{
 		"none":     nil,
 		"too many": {{Key: "a", Name: "A"}, {Key: "b", Name: "B"}},
@@ -28,6 +32,9 @@ func TestValidatePartiesAndAllTypes(t *testing.T) {
 		"dup key":  {{Key: "p1", Name: "A"}, {Key: "p1", Name: "B"}},
 		"dup name": {{Key: "p1", Name: "A"}, {Key: "p2", Name: "a"}},
 		"long":     {{Key: "p1", Name: strings.Repeat("x", 81)}},
+		"method":   {{Key: "p1", Name: "A", Method: "pen"}},
+		"hint":     {{Key: "p1", Name: "A", Hint: strings.Repeat("x", 121)}},
+		"hint nl":  {{Key: "p1", Name: "A", Hint: "a\nb"}},
 	} {
 		max := 50
 		if name == "too many" {

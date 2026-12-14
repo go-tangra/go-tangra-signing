@@ -21,6 +21,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -195,6 +196,77 @@ func refusal(sub store.Submission, all []store.Signer, sg store.Signer, now time
 	return nil
 }
 
+// used identifies the certificate of one signature: the system certificate
+// by its id, a qualified (card/USB) certificate by issuer and serial.
+type used struct {
+	method, certID, issuer, serial string
+}
+
+func (u used) same(o store.Signer) bool {
+	if o.Status != store.SignerSigned || o.Method != u.method {
+		return false
+	}
+	if u.method == store.MethodLocal {
+		return o.CertificateID != nil && *o.CertificateID == u.certID
+	}
+	return o.CertIssuer == u.issuer && o.CertSerial == u.serial
+}
+
+// certRefusal checks a signature against the slot and the caller's other
+// slots of the submission: the party may require a method; one person's
+// signatures must each use a different certificate; and the system
+// certificate stays free for the person's slot that requires it.
+func certRefusal(sub store.Submission, all []store.Signer, sg store.Signer, u used) error {
+	party := store.PartyOf(sub.Parties, sg.Party)
+	if !party.Allows(u.method) {
+		return apperr.MethodNotAllowed.WithDetail(map[string]any{"required": party.Method})
+	}
+	for _, o := range all {
+		if o.ID == sg.ID || o.UserID != sg.UserID {
+			continue
+		}
+		other := store.PartyOf(sub.Parties, o.Party)
+		if u.same(o) {
+			return apperr.CertificateAlreadyUsed.WithDetail(map[string]any{"party": other.Name})
+		}
+		if u.method == store.MethodLocal && party.Method == "" && !o.Final() && other.Method == store.MethodLocal {
+			return apperr.CertificateReserved.WithDetail(map[string]any{"party": other.Name})
+		}
+	}
+	return nil
+}
+
+// Slot is one of the caller's signer slots in a submission.
+type Slot struct {
+	SignerID string
+	Party    store.Party
+	Status   string
+	Position int
+	Method   string // the method used, once signed
+}
+
+// slotsOf returns the person's slots in signing order.
+func slotsOf(sub store.Submission, all []store.Signer, userID string) []Slot {
+	var out []Slot
+	for _, o := range all {
+		if o.UserID == userID {
+			out = append(out, Slot{SignerID: o.ID, Party: store.PartyOf(sub.Parties, o.Party), Status: o.Status, Position: o.Position, Method: o.Method})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Position < out[j].Position })
+	return out
+}
+
+// nextOwn is the person's next slot that can be signed now, or "".
+func nextOwn(sub store.Submission, all []store.Signer, done store.Signer) string {
+	for _, sl := range slotsOf(sub, all, done.UserID) {
+		if sl.SignerID != done.ID && (sl.Status == store.SignerInvited || sl.Status == store.SignerOpened) {
+			return sl.SignerID
+		}
+	}
+	return ""
+}
+
 // ---------------------------------------------------------------- session
 
 // Session is what the signer's page needs.
@@ -207,7 +279,9 @@ type Session struct {
 	CertState  string
 	LockedTill *time.Time
 	CanSign    bool
-	Reason     string // why not, when CanSign is false
+	Reason     string      // why not, when CanSign is false
+	Party      store.Party // the slot's party (required method and hint)
+	Slots      []Slot      // the caller's slots in this submission, when more than one
 }
 
 // Session returns the caller's signing session.
@@ -221,7 +295,10 @@ func (s *Service) Session(ctx context.Context, subj authz.Subjects, signerID str
 	if err != nil {
 		return Session{}, err
 	}
-	out := Session{Submission: sub, Signer: sg, Values: map[string]string{}}
+	out := Session{Submission: sub, Signer: sg, Values: map[string]string{}, Party: store.PartyOf(sub.Parties, sg.Party)}
+	if slots := slotsOf(sub, all, sg.UserID); len(slots) > 1 {
+		out.Slots = slots
+	}
 	for _, f := range sub.Fields {
 		bare := f
 		bare.Prefill = ""
@@ -308,6 +385,9 @@ type Input struct {
 type Result struct {
 	SignerStatus     string
 	SubmissionStatus string
+	// NextSignerID is the caller's own next slot of the submission that can
+	// be signed now (a person signing twice continues there), or "".
+	NextSignerID string
 }
 
 // prepared is the validated request against the frozen fields.
@@ -460,10 +540,17 @@ func (s *Service) sign(ctx context.Context, subj authz.Subjects, signerID string
 	if _, err := s.check(sub, all, sg, in); err != nil {
 		return Result{}, err
 	}
+	if !store.PartyOf(sub.Parties, sg.Party).Allows(store.MethodLocal) {
+		return Result{}, apperr.MethodNotAllowed.WithDetail(map[string]any{"required": store.PartyOf(sub.Parties, sg.Party).Method})
+	}
 	cert, err := s.d.Store.ActiveSignerCertificate(ctx, subj.TenantID, subj.UserID)
 	if errors.Is(err, repo.ErrNotFound) {
 		return Result{}, apperr.CertificateMissing
 	} else if err != nil {
+		return Result{}, err
+	}
+	u := used{method: store.MethodLocal, certID: cert.ID}
+	if err := certRefusal(sub, all, sg, u); err != nil {
 		return Result{}, err
 	}
 	key, err := s.d.Me.Unlock(ctx, subj, cert, in.PIN)
@@ -485,6 +572,9 @@ func (s *Service) sign(ctx context.Context, subj authz.Subjects, signerID string
 			return err
 		}
 		if err := refusal(sub, all, sg, now); err != nil {
+			return err
+		}
+		if err := certRefusal(sub, all, sg, u); err != nil {
 			return err
 		}
 		p, err := s.check(sub, all, sg, in)
@@ -530,6 +620,7 @@ type committed struct {
 	signer    store.Signer
 	invited   []store.Signer
 	completed bool
+	next      string   // the signer's own next slot that can be signed now
 	objects   []string // stored objects (removed again when the transaction fails)
 }
 
@@ -601,7 +692,14 @@ func (s *Service) commit(ctx context.Context, tx repo.Store, subj authz.Subjects
 	} else if c.invited, err = submissions.MarkInvited(ctx, tx, sub, submissions.Due(sub, all), now); err != nil {
 		return c, err
 	}
-	c.sub, c.signer = sub, sg
+	for _, x := range c.invited {
+		for i := range all {
+			if all[i].ID == x.ID {
+				all[i] = x
+			}
+		}
+	}
+	c.sub, c.signer, c.next = sub, sg, nextOwn(sub, all, sg)
 	return c, tx.UpdateSubmission(ctx, sub)
 }
 
@@ -617,12 +715,16 @@ func (s *Service) after(ctx context.Context, subj authz.Subjects, c committed, m
 	s.record(ctx, subj, audit.SignerSign, c.signer.ID, audit.OutcomeOK, "", map[string]any{"method": method, "version": c.sub.CurrentVersion})
 	s.d.Events.InboxChanged(ctx, c.sub.TenantID, c.signer.UserID, events.InboxPayload{SignerID: c.signer.ID, SubmissionID: c.sub.ID, State: "signed"})
 	if len(c.invited) > 0 {
-		s.d.Subs.Invite(ctx, c.sub, c.invited, mail.NextSigner)
+		quiet := "" // a person continuing with their next slot on the page needs no e-mail
+		if c.next != "" {
+			quiet = c.signer.UserID
+		}
+		s.d.Subs.Invite(ctx, c.sub, c.invited, mail.NextSigner, quiet)
 	}
 	if c.completed && s.d.OnCompleted != nil {
 		s.d.OnCompleted()
 	}
-	return Result{SignerStatus: c.signer.Status, SubmissionStatus: c.sub.Status}
+	return Result{SignerStatus: c.signer.Status, SubmissionStatus: c.sub.Status, NextSignerID: c.next}
 }
 
 func clip(s string, n int) string {

@@ -78,6 +78,25 @@ type Folder struct {
 type Party struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`
+	// Method is the signing method the party's slot must use: "" (any),
+	// MethodQES (a qualified certificate on a card or USB token) or
+	// MethodLocal (the signer's personal system certificate).
+	Method string `json:"method,omitempty"`
+	// Hint tells the signer which certificate to use ("company USB token").
+	Hint string `json:"hint,omitempty"`
+}
+
+// Allows reports whether the party accepts a signature by method.
+func (p Party) Allows(method string) bool { return p.Method == "" || p.Method == method }
+
+// PartyOf returns the party with key (zero Party when unknown).
+func PartyOf(parties []Party, key string) Party {
+	for _, p := range parties {
+		if p.Key == key {
+			return p
+		}
+	}
+	return Party{}
 }
 
 // Rule is one condition on another field's value.
