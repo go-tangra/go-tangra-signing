@@ -35,6 +35,11 @@ message ListTemplatesRequest {
 message TemplateParty {
   string id = 1;
   string name = 2;
+  // method the party must sign with: "" (any), "qes" (USB token or card)
+  // or "local_certificate" (the signer's system certificate).
+  string method = 3;
+  // hint is free text telling the signer which certificate to use.
+  string hint = 4;
 }
 
 message TemplateField {

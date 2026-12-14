@@ -74,9 +74,14 @@ func (x *ListTemplatesRequest) GetTenantId() string {
 }
 
 type TemplateParty struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// method the party must sign with: "" (any), "qes" (USB token or card)
+	// or "local_certificate" (the signer's system certificate).
+	Method string `protobuf:"bytes,3,opt,name=method,proto3" json:"method,omitempty"`
+	// hint is free text telling the signer which certificate to use.
+	Hint          string `protobuf:"bytes,4,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -121,6 +126,20 @@ func (x *TemplateParty) GetId() string {
 func (x *TemplateParty) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *TemplateParty) GetMethod() string {
+	if x != nil {
+		return x.Method
+	}
+	return ""
+}
+
+func (x *TemplateParty) GetHint() string {
+	if x != nil {
+		return x.Hint
 	}
 	return ""
 }
@@ -956,10 +975,12 @@ const file_signing_v1_module_proto_rawDesc = "" +
 	"\x17signing/v1/module.proto\x12\n" +
 	"signing.v1\"3\n" +
 	"\x14ListTemplatesRequest\x12\x1b\n" +
-	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"3\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"_\n" +
 	"\rTemplateParty\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"~\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
+	"\x06method\x18\x03 \x01(\tR\x06method\x12\x12\n" +
+	"\x04hint\x18\x04 \x01(\tR\x04hint\"~\n" +
 	"\rTemplateField\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +

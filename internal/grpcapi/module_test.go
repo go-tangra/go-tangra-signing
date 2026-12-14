@@ -68,7 +68,7 @@ func newEnv(t *testing.T) *env {
 	key := blob.TemplatePDF(tenant, id, store.NewID())
 	sum, _ := e.blob.Put(ctx, key, bytes.NewReader(pdf), int64(len(pdf)), "application/pdf")
 	e.tpl = store.Template{ID: id, TenantID: tenant, Name: "Leave form", Status: store.TemplateActive, PDFKey: key, PDFSHA256: sum,
-		PDFSize: int64(len(pdf)), PDFPages: 1, Parties: []store.Party{{Key: "employee", Name: "Employee"}, {Key: "approver", Name: "Approver"}},
+		PDFSize: int64(len(pdf)), PDFPages: 1, Parties: []store.Party{{Key: "employee", Name: "Employee"}, {Key: "approver", Name: "Approver", Method: "qes", Hint: "company token"}},
 		Fields: []store.Field{{ID: "name", Name: "Name", Type: "text", Party: "employee", Page: 1, X: .1, Y: .1, W: .3, H: .03},
 			{ID: "sig", Name: "Signature", Type: "signature", Party: "approver", Page: 1, X: .1, Y: .8, W: .3, H: .08}},
 		Version: 1, CreatedAt: now, UpdatedAt: now}
@@ -120,7 +120,8 @@ func TestModuleAPI(t *testing.T) {
 	e := newEnv(t)
 	ts, err := e.client.ListTemplates(ctx, &signingv1.ListTemplatesRequest{TenantId: tenant})
 	if err != nil || len(ts.GetTemplates()) != 1 || len(ts.GetTemplates()[0].GetParties()) != 2 || !ts.GetTemplates()[0].GetFields()[0].GetTextValued() ||
-		ts.GetTemplates()[0].GetFields()[1].GetTextValued() {
+		ts.GetTemplates()[0].GetFields()[1].GetTextValued() ||
+		ts.GetTemplates()[0].GetParties()[1].GetMethod() != "qes" || ts.GetTemplates()[0].GetParties()[1].GetHint() != "company token" {
 		t.Fatalf("templates: %+v %v", ts, err)
 	}
 	id := e.create(t, "req-1:1")

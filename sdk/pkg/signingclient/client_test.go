@@ -32,7 +32,7 @@ func (f *fake) ListTemplates(context.Context, *signingv1.ListTemplatesRequest) (
 		return nil, f.err
 	}
 	return &signingv1.ListTemplatesResponse{Templates: []*signingv1.TemplateInfo{{Id: "t1", Name: "Leave",
-		Parties: []*signingv1.TemplateParty{{Id: "p1", Name: "Employee"}},
+		Parties: []*signingv1.TemplateParty{{Id: "p1", Name: "Employee", Method: "qes", Hint: "red token"}},
 		Fields:  []*signingv1.TemplateField{{Id: "f1", Name: "Name", Type: "text", Party: "p1", TextValued: true}}}}}, nil
 }
 
@@ -100,7 +100,7 @@ func TestClient(t *testing.T) {
 	c := client(t, f)
 	ctx := context.Background()
 	ts, err := c.ListTemplates(ctx, tn)
-	if err != nil || len(ts) != 1 || ts[0].Parties[0].Name != "Employee" || !ts[0].Fields[0].TextValued {
+	if err != nil || len(ts) != 1 || ts[0].Parties[0].Name != "Employee" || ts[0].Parties[0].Method != "qes" || ts[0].Parties[0].Hint != "red token" || !ts[0].Fields[0].TextValued {
 		t.Fatalf("templates: %+v %v", ts, err)
 	}
 	id, err := c.CreateAndSend(ctx, CreateInput{TenantID: tn, TemplateID: "t1", SenderUserID: "petar", Name: "Leave",
