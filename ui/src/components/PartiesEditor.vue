@@ -19,8 +19,16 @@ const emit = defineEmits<{
   (e: 'select', key: string): void
   (e: 'add'): void
   (e: 'rename', key: string, name: string): void
+  (e: 'signing', key: string, method: string, hint: string): void
   (e: 'remove', key: string, reassignTo: string | null): void
 }>()
+
+/** How a party's slot must be signed (one person may hold several slots, each with another certificate). */
+const methodOptions: SelectOption[] = [
+  { title: 'Any certificate', value: '' },
+  { title: 'USB token or card (qualified)', value: 'qes' },
+  { title: 'System certificate (PIN)', value: 'local_certificate' },
+]
 
 const removing = ref<Party | null>(null)
 const target = ref('')
@@ -58,6 +66,31 @@ function finish(reassign: boolean): void {
         <div class="min-w-0 grow">
           <UiInput :id="'party-name-' + p.key" :model-value="p.name" :label="`Party ${p.key}`" sr-only-label size="sm" :error="errors[p.key]" :disabled="readonly" :data-test="'party-name-' + p.key" @update:model-value="emit('rename', p.key, String($event ?? ''))" />
           <span class="text-xs text-base-content/70">{{ counts[p.key] ?? 0 }} field{{ counts[p.key] === 1 ? '' : 's' }}</span>
+          <div class="mt-1 flex flex-col gap-1">
+            <UiSelect
+              :id="'party-method-' + p.key"
+              :model-value="p.method ?? ''"
+              :label="`${p.name || p.key} signs with`"
+              :options="methodOptions"
+              :clearable="false"
+              size="sm"
+              :disabled="readonly"
+              :data-test="'party-method-' + p.key"
+              @update:model-value="emit('signing', p.key, String($event ?? ''), p.hint ?? '')"
+            />
+            <UiInput
+              v-if="p.method"
+              :id="'party-hint-' + p.key"
+              :model-value="p.hint ?? ''"
+              label="Hint for the signer"
+              placeholder="e.g. company USB token"
+              size="sm"
+              :maxlength="120"
+              :disabled="readonly"
+              :data-test="'party-hint-' + p.key"
+              @update:model-value="emit('signing', p.key, p.method ?? '', String($event ?? ''))"
+            />
+          </div>
         </div>
         <UiButton v-if="!readonly && parties.length > 1" size="xs" variant="text" color="error" icon="mdi-delete-outline" icon-only :label="`Remove ${p.name || p.key}`" class="mt-1" :data-test="'party-remove-' + p.key" @click="askRemove(p)" />
       </li>

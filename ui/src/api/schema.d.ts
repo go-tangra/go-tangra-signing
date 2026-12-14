@@ -687,7 +687,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Error: {
-            /** @description unauthenticated | forbidden | not_found | malformed_body | body_too_large | validation_failed | conflict | temporarily_unavailable | not_implemented | invalid_pdf | payload_too_large | invalid_field | invalid_rule | version_conflict | template_in_use | template_not_active | folder_not_empty | name_taken | invalid_signer | invalid_prefill | not_draft | signer_final | missing_required | invalid_value | pin_invalid | certificate_locked | certificate_missing | certificate_unusable | certificate_exists | not_your_turn | submission_not_open | already_signed | rate_limited | qes_signature_invalid | preparation_expired | document_changed | tsa_failed | contact_missing | backup_too_large | invalid_backup */
+            /** @description unauthenticated | forbidden | not_found | malformed_body | body_too_large | validation_failed | conflict | temporarily_unavailable | not_implemented | invalid_pdf | payload_too_large | invalid_field | invalid_rule | version_conflict | template_in_use | template_not_active | folder_not_empty | name_taken | invalid_signer | invalid_prefill | not_draft | signer_final | missing_required | invalid_value | pin_invalid | certificate_locked | certificate_missing | certificate_unusable | certificate_exists | method_not_allowed | certificate_already_used | certificate_reserved | not_your_turn | submission_not_open | already_signed | rate_limited | qes_signature_invalid | preparation_expired | document_changed | tsa_failed | contact_missing | backup_too_large | invalid_backup */
             reason: string;
             field?: string;
             detail?: Record<string, never>;
@@ -697,6 +697,13 @@ export interface components {
         Party: {
             key: string;
             name: string;
+            /**
+             * @description the signing method the slot must use: empty = any, qes = qualified certificate on a card/USB token, local_certificate = the signer's system certificate
+             * @enum {string}
+             */
+            method?: "" | "qes" | "local_certificate";
+            /** @description shown to the signer, e.g. "company USB token" */
+            hint?: string;
         };
         Rule: {
             field: string;
@@ -963,10 +970,30 @@ export interface components {
             certificate: components["schemas"]["CertificateState"];
             can_sign: boolean;
             reason?: string;
+            party_name?: string;
+            /**
+             * @description required signing method of this slot (empty = any)
+             * @enum {string}
+             */
+            party_method?: "" | "qes" | "local_certificate";
+            party_hint?: string;
+            /** @description the caller's slots in this submission when they sign it more than once (each with a different certificate), in signing order */
+            slots?: {
+                signer_id: components["schemas"]["Uuid"];
+                party_name: string;
+                /** @enum {string} */
+                party_method: "" | "qes" | "local_certificate";
+                party_hint?: string;
+                status: string;
+                /** @description the method used once signed */
+                method?: string;
+            }[];
         };
         SignResult: {
             status: string;
             submission_status?: string;
+            /** @description the caller's own next slot that can be signed now */
+            next_signer_id?: components["schemas"]["Uuid"];
         };
         QESPrepare: {
             values: {
