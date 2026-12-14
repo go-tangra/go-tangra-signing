@@ -166,6 +166,71 @@ func (e *env) template(t *testing.T, tn, status string) store.Template {
 
 func pos(n int) *int { return &n }
 
+// withParties stores a copy of the template with other parties.
+func (e *env) withParties(t *testing.T, parties ...store.Party) store.Template {
+	t.Helper()
+	tpl := e.tpl
+	tpl.ID, tpl.Name, tpl.Parties = store.NewID(), e.tpl.Name+" "+store.NewID(), parties
+	if err := e.mem.CreateTemplate(ctx, tpl); err != nil {
+		t.Fatal(err)
+	}
+	return tpl
+}
+
+// TestOnePersonSeveralSlots: a person may sign a document more than once
+// (each slot with another certificate), but holds at most one slot that
+// requires the system certificate (they have only one).
+func TestOnePersonSeveralSlots(t *testing.T) {
+	e := newEnv(t)
+	in := e.input(store.ModeSequential)
+	in.Signers[1].UserID = "alice"
+	d, err := e.svc.Create(ctx, user("sender"), in)
+	if err != nil || len(d.Signers) != 2 || d.Signers[0].UserID != "alice" || d.Signers[1].UserID != "alice" {
+		t.Fatalf("same person twice: %+v %v", d.Signers, err)
+	}
+
+	local := e.withParties(t, store.Party{Key: "employee", Name: "Employee", Method: store.MethodLocal},
+		store.Party{Key: "employer", Name: "Employer", Method: store.MethodLocal})
+	in.TemplateID, in.Prefill = local.ID, nil
+	if _, err := e.svc.Create(ctx, user("sender"), in); !errors.Is(err, apperr.InvalidSigner) {
+		t.Fatalf("two system-certificate slots for one person: %v", err)
+	}
+	in.Signers[1].UserID = "bob"
+	if _, err := e.svc.Create(ctx, user("sender"), in); err != nil {
+		t.Fatalf("two system-certificate slots for two people: %v", err)
+	}
+
+	mixed := e.withParties(t, store.Party{Key: "employee", Name: "Employee", Method: store.MethodLocal},
+		store.Party{Key: "employer", Name: "Employer", Method: store.MethodQES, Hint: "company USB token"})
+	in.TemplateID, in.Signers[1].UserID = mixed.ID, "alice"
+	d, err = e.svc.Create(ctx, user("sender"), in)
+	if err != nil {
+		t.Fatalf("system certificate + USB token: %v", err)
+	}
+	if d, err = e.svc.Send(ctx, user("sender"), d.Submission.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.mail.to(mail.Invitation)); n != 1 {
+		t.Fatalf("one invitation for the first slot, got %d", n)
+	}
+
+	// Replacing a slot with a person who already holds another one is fine,
+	// except for a second system-certificate slot.
+	in.TemplateID, in.Signers[1].UserID = local.ID, "bob"
+	d, err = e.svc.Create(ctx, user("sender"), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.ReplaceSigner(ctx, user("sender"), d.Submission.ID, signerOf(d, "bob").ID, "alice"); !errors.Is(err, apperr.InvalidSigner) {
+		t.Fatalf("replace into a second system-certificate slot: %v", err)
+	}
+	d, _ = e.svc.Create(ctx, user("sender"), e.input(store.ModeSequential))
+	if got, err := e.svc.ReplaceSigner(ctx, user("sender"), d.Submission.ID, signerOf(d, "bob").ID, "alice"); err != nil ||
+		got.Signers[0].UserID != "alice" || got.Signers[1].UserID != "alice" {
+		t.Fatalf("replace with a person holding another slot: %v", err)
+	}
+}
+
 func (e *env) input(mode string) CreateInput {
 	return CreateInput{TemplateID: e.tpl.ID, Mode: mode,
 		Signers: []SignerInput{{UserID: "alice", Party: "employee", Position: pos(0)}, {UserID: "bob", Party: "employer", Position: pos(1)}},
@@ -252,7 +317,6 @@ func TestCreateRefusals(t *testing.T) {
 		{"too few signers", user("sender"), func(in *CreateInput) { in.Signers = in.Signers[:1] }, apperr.InvalidSigner},
 		{"unknown party", user("sender"), func(in *CreateInput) { in.Signers[1].Party = "ghost" }, apperr.InvalidSigner},
 		{"same party", user("sender"), func(in *CreateInput) { in.Signers[1].Party = "employee" }, apperr.InvalidSigner},
-		{"same user", user("sender"), func(in *CreateInput) { in.Signers[1].UserID = "alice" }, apperr.InvalidSigner},
 		{"bad position", user("sender"), func(in *CreateInput) { in.Signers[1].Position = pos(5000) }, apperr.InvalidSigner},
 		{"no e-mail", user("sender"), func(in *CreateInput) { in.Signers[1].UserID = "noemail" }, apperr.InvalidSigner},
 		{"not a member", user("sender"), func(in *CreateInput) { in.Signers[1].UserID = "stranger" }, apperr.InvalidSigner},
@@ -521,8 +585,8 @@ func TestControl(t *testing.T) {
 	}
 
 	// Replace: an unsigned slot to another member; invited slots are re-invited.
-	if _, err := e.svc.ReplaceSigner(ctx, user("sender"), id, alice.ID, "bob"); !errors.Is(err, apperr.InvalidSigner) {
-		t.Fatalf("replace with an existing signer: %v", err)
+	if _, err := e.svc.ReplaceSigner(ctx, user("sender"), id, alice.ID, "alice"); !errors.Is(err, apperr.InvalidSigner) {
+		t.Fatalf("replace with the same signer: %v", err)
 	}
 	if _, err := e.svc.ReplaceSigner(ctx, user("sender"), id, alice.ID, "stranger"); !errors.Is(err, apperr.InvalidSigner) {
 		t.Fatalf("replace with a stranger: %v", err)

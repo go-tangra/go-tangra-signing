@@ -152,6 +152,17 @@ export const useBuilder = defineStore('signing-builder', () => {
     parties.value = parties.value.map((p) => (p.key === key ? { ...p, name } : p))
   }
 
+  /** Sets how the party must sign ('' = any method) and the hint for the signer; empty values are left out. */
+  function setPartySigning(key: string, method: string, hint: string): void {
+    parties.value = parties.value.map((p) => {
+      if (p.key !== key) return p
+      const next: Party = { key: p.key, name: p.name }
+      if (method === 'qes' || method === 'local_certificate') next.method = method
+      if (hint.trim()) next.hint = hint
+      return next
+    })
+  }
+
   const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
   /** The rules refusal of this field ('' when none). */
   const ruleErrorFor = (f: Field) => (ruleError.value && sameName(ruleError.value.field, f.name) ? ruleError.value.message : '')
@@ -268,7 +279,7 @@ export const useBuilder = defineStore('signing-builder', () => {
 
   return {
     template, parties, fields, version, selectedId, selected, party, proposed, loading, saving, detecting, error, errorField, ruleError, conflict, dirty,
-    fieldNameErrors, partyNameErrors, load, reset, select, addField, updateField, changeType, setBox, nudge, resize, removeField, addParty, renameParty,
+    fieldNameErrors, partyNameErrors, load, reset, select, addField, updateField, changeType, setBox, nudge, resize, removeField, addParty, renameParty, setPartySigning,
     fieldCount, removeParty, validate, save, detect, setStatus, ruleErrorFor,
   }
 })

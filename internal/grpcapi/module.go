@@ -95,7 +95,7 @@ func (s *Server) ListTemplates(ctx context.Context, r *signingv1.ListTemplatesRe
 	for _, t := range ts {
 		ti := &signingv1.TemplateInfo{Id: t.ID, Name: t.Name}
 		for _, p := range t.Parties {
-			ti.Parties = append(ti.Parties, &signingv1.TemplateParty{Id: p.Key, Name: p.Name})
+			ti.Parties = append(ti.Parties, &signingv1.TemplateParty{Id: p.Key, Name: p.Name, Method: p.Method, Hint: p.Hint})
 		}
 		for _, f := range t.Fields {
 			ti.Fields = append(ti.Fields, &signingv1.TemplateField{Id: f.ID, Name: f.Name, Type: f.Type, Party: f.Party,

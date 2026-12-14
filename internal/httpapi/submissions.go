@@ -370,6 +370,39 @@ type sessionView struct {
 	Certificate     certStateView     `json:"certificate"`
 	CanSign         bool              `json:"can_sign"`
 	Reason          string            `json:"reason,omitempty"`
+	PartyName       string            `json:"party_name"`
+	PartyMethod     string            `json:"party_method"` // "" (any) | qes | local_certificate
+	PartyHint       string            `json:"party_hint,omitempty"`
+	Slots           []slotView        `json:"slots,omitempty"`
+}
+
+// slotView is one of the caller's slots when they sign a document more
+// than once (each with a different certificate).
+type slotView struct {
+	SignerID    string `json:"signer_id"`
+	PartyName   string `json:"party_name"`
+	PartyMethod string `json:"party_method"`
+	PartyHint   string `json:"party_hint,omitempty"`
+	Status      string `json:"status"`
+	Method      string `json:"method,omitempty"` // the method used, once signed
+}
+
+func slotViews(in []signing.Slot) []slotView {
+	var out []slotView
+	for _, sl := range in {
+		out = append(out, slotView{SignerID: sl.SignerID, PartyName: sl.Party.Name, PartyMethod: sl.Party.Method,
+			PartyHint: sl.Party.Hint, Status: sl.Status, Method: sl.Method})
+	}
+	return out
+}
+
+// signResultView is the answer of sign, QES complete and decline.
+func signResultView(res signing.Result) map[string]string {
+	out := map[string]string{"status": res.SignerStatus, "submission_status": res.SubmissionStatus}
+	if res.NextSignerID != "" {
+		out["next_signer_id"] = res.NextSignerID
+	}
+	return out
 }
 
 // maxUploads bounds the parts of a signing request.
@@ -392,7 +425,8 @@ func (s *Server) registerSigning(svc *signing.Service, maxUpload int64, maxImage
 		WriteJSON(w, http.StatusOK, sessionView{SignerID: ss.Signer.ID, SubmissionID: ss.Submission.ID, SubmissionName: ss.Submission.Name,
 			Party: ss.Signer.Party, Status: ss.Signer.Status, Fields: fields, AllFields: all, Values: ss.Values,
 			DocumentVersion: ss.Submission.CurrentVersion, Certificate: certStateView{State: ss.CertState, LockedUntil: ss.LockedTill},
-			CanSign: ss.CanSign, Reason: ss.Reason})
+			CanSign: ss.CanSign, Reason: ss.Reason, PartyName: ss.Party.Name, PartyMethod: ss.Party.Method, PartyHint: ss.Party.Hint,
+			Slots: slotViews(ss.Slots)})
 	})
 	s.withSubject("GET", Prefix+"/signing/{signer_id}/document", func(w http.ResponseWriter, r *http.Request, subj authz.Subjects) {
 		rc, v, sub, err := svc.Document(r.Context(), subj, r.PathValue("signer_id"))
@@ -453,7 +487,7 @@ func (s *Server) registerSigning(svc *signing.Service, maxUpload int64, maxImage
 			s.fail(w, r, err)
 			return
 		}
-		WriteJSON(w, http.StatusOK, map[string]string{"status": res.SignerStatus, "submission_status": res.SubmissionStatus})
+		WriteJSON(w, http.StatusOK, signResultView(res))
 	})
 	s.withSubject("POST", Prefix+"/signing/{signer_id}/qes/prepare", func(w http.ResponseWriter, r *http.Request, subj authz.Subjects) {
 		var b struct {
@@ -503,7 +537,7 @@ func (s *Server) registerSigning(svc *signing.Service, maxUpload int64, maxImage
 			s.fail(w, r, err)
 			return
 		}
-		WriteJSON(w, http.StatusOK, map[string]string{"status": res.SignerStatus, "submission_status": res.SubmissionStatus})
+		WriteJSON(w, http.StatusOK, signResultView(res))
 	})
 	s.withSubject("POST", Prefix+"/signing/{signer_id}/decline", func(w http.ResponseWriter, r *http.Request, subj authz.Subjects) {
 		var b struct {
@@ -518,6 +552,6 @@ func (s *Server) registerSigning(svc *signing.Service, maxUpload int64, maxImage
 			s.fail(w, r, err)
 			return
 		}
-		WriteJSON(w, http.StatusOK, map[string]string{"status": res.SignerStatus, "submission_status": res.SubmissionStatus})
+		WriteJSON(w, http.StatusOK, signResultView(res))
 	})
 }

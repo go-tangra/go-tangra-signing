@@ -98,6 +98,21 @@ describe('builder store', () => {
     expect(b.parties).toHaveLength(1)
   })
 
+  it('parties: a required signing method and a hint; blank values drop their keys', async () => {
+    fetchMock(api())
+    const b = await loaded()
+    const name = b.parties[1]!.name
+    b.setPartySigning('p2', 'qes', 'company USB token')
+    expect(b.parties[1]).toEqual({ key: 'p2', name, method: 'qes', hint: 'company USB token' })
+    expect(b.dirty).toBe(true)
+    b.setPartySigning('p2', 'local_certificate', ' ')
+    expect(b.parties[1]).toEqual({ key: 'p2', name, method: 'local_certificate' })
+    b.setPartySigning('p2', '', '')
+    expect(b.parties[1]).toEqual({ key: 'p2', name })
+    b.setPartySigning('p2', 'pen', '')
+    expect(b.parties[1]).not.toHaveProperty('method')
+  })
+
   it('save sends version, parties and fields and takes the new version', async () => {
     const calls = fetchMock(api())
     const b = await loaded()

@@ -72,7 +72,8 @@ components:
             template_in_use | template_not_active | folder_not_empty | name_taken |
             invalid_signer | invalid_prefill | not_draft | signer_final | missing_required |
             invalid_value | pin_invalid | certificate_locked | certificate_missing |
-            certificate_unusable | certificate_exists | not_your_turn | submission_not_open |
+            certificate_unusable | certificate_exists | method_not_allowed |
+            certificate_already_used | certificate_reserved | not_your_turn | submission_not_open |
             already_signed | rate_limited | qes_signature_invalid | preparation_expired |
             document_changed | tsa_failed | contact_missing | backup_too_large | invalid_backup
         field: { type: string }
@@ -85,6 +86,11 @@ components:
       properties:
         key: { type: string, pattern: '^[a-z0-9_-]{1,40}$' }
         name: { type: string, minLength: 1, maxLength: 80 }
+        method:
+          type: string
+          enum: ['', qes, local_certificate]
+          description: 'the signing method the slot must use: empty = any, qes = qualified certificate on a card/USB token, local_certificate = the signer''s system certificate'
+        hint: { type: string, maxLength: 120, description: 'shown to the signer, e.g. "company USB token"' }
     Rule:
       type: object
       additionalProperties: false
@@ -365,12 +371,29 @@ components:
         certificate: { $ref: '#/components/schemas/CertificateState' }
         can_sign: { type: boolean }
         reason: { type: string }
+        party_name: { type: string }
+        party_method: { type: string, enum: ['', qes, local_certificate], description: required signing method of this slot (empty = any) }
+        party_hint: { type: string }
+        slots:
+          type: array
+          description: the caller's slots in this submission when they sign it more than once (each with a different certificate), in signing order
+          items:
+            type: object
+            required: [signer_id, party_name, party_method, status]
+            properties:
+              signer_id: { $ref: '#/components/schemas/Uuid' }
+              party_name: { type: string }
+              party_method: { type: string, enum: ['', qes, local_certificate] }
+              party_hint: { type: string }
+              status: { type: string }
+              method: { type: string, description: 'the method used once signed' }
     SignResult:
       type: object
       required: [status]
       properties:
         status: { type: string }
         submission_status: { type: string }
+        next_signer_id: { $ref: '#/components/schemas/Uuid', description: "the caller's own next slot that can be signed now" }
     QESPrepare:
       type: object
       additionalProperties: false

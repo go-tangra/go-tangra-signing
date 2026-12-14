@@ -132,7 +132,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
             <FieldPalette :armed="armed" @arm="armed = $event" @add="addCentered" />
           </UiCard>
           <UiCard title="Parties">
-            <PartiesEditor :parties="b.parties" :current="b.party" :counts="counts" :errors="b.partyNameErrors" :readonly="readonly" @select="b.party = $event" @add="b.addParty()" @rename="b.renameParty" @remove="b.removeParty" />
+            <PartiesEditor :parties="b.parties" :current="b.party" :counts="counts" :errors="b.partyNameErrors" :readonly="readonly" @select="b.party = $event" @add="b.addParty()" @rename="b.renameParty" @signing="b.setPartySigning" @remove="b.removeParty" />
           </UiCard>
         </aside>
 

@@ -70,8 +70,10 @@ func New(conn grpc.ClientConnInterface) *Client {
 	return &Client{c: signingv1.NewModuleSubmissionsClient(conn)}
 }
 
-// Party is a template party.
-type Party struct{ ID, Name string }
+// Party is a template party. Method is the signing method the party must
+// use ("" any, "qes" or "local_certificate"); Hint tells the signer which
+// certificate to use.
+type Party struct{ ID, Name, Method, Hint string }
 
 // Field is a template field.
 type Field struct {
@@ -96,7 +98,7 @@ func (c *Client) ListTemplates(ctx context.Context, tenantID string) ([]Template
 	for _, t := range res.GetTemplates() {
 		tpl := Template{ID: t.GetId(), Name: t.GetName()}
 		for _, p := range t.GetParties() {
-			tpl.Parties = append(tpl.Parties, Party{ID: p.GetId(), Name: p.GetName()})
+			tpl.Parties = append(tpl.Parties, Party{ID: p.GetId(), Name: p.GetName(), Method: p.GetMethod(), Hint: p.GetHint()})
 		}
 		for _, f := range t.GetFields() {
 			tpl.Fields = append(tpl.Fields, Field{ID: f.GetId(), Name: f.GetName(), Type: f.GetType(), Party: f.GetParty(), TextValued: f.GetTextValued()})

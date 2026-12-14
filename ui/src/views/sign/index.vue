@@ -9,7 +9,7 @@
 // with a smart card through B-Trust BISS instead (BissButton).
 import { computed, inject, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
-import { UiAlert, UiBadge, UiButton, UiCard, UiDialog, UiErrorState, UiPage, UiSkeleton, UiTextarea, useToast } from '@go-tangra/ui'
+import { UiAlert, UiBadge, UiButton, UiCard, UiDialog, UiErrorState, UiIcon, UiPage, UiSkeleton, UiTextarea, useToast } from '@go-tangra/ui'
 import { describeReason, describeRefusal } from '@/api/client'
 import type { Field, SignResult } from '@/api/types'
 import { useSession } from '@/stores/session'
@@ -47,6 +47,31 @@ const certUsable = computed(() => cert.value?.state === 'active')
 const signed = computed(() => sess.value?.status === 'signed')
 const declined = computed(() => sess.value?.status === 'declined')
 const requiredSet = computed(() => new Set(s.fields.filter((f) => s.isRequired(f)).map((f) => f.id)))
+
+// --- required method and the person's other slots ---
+// A party may require a kind of certificate; one person may sign the document
+// several times (one slot each), every time with a different certificate.
+const METHOD_LABELS: Record<string, string> = { qes: 'your USB token or card', local_certificate: 'your system certificate (PIN)' }
+const method = computed(() => sess.value?.party_method ?? '')
+const localAllowed = computed(() => method.value !== 'qes')
+const qesAllowed = computed(() => method.value !== 'local_certificate')
+const slots = computed(() => sess.value?.slots ?? [])
+const slotIndex = computed(() => slots.value.findIndex((x) => x.signer_id === signerId.value))
+const partyName = computed(() => sess.value?.party_name || sess.value?.party || '')
+const needs = (m: string, hint?: string) => (m ? `Sign with ${METHOD_LABELS[m] ?? m}` : 'Any certificate') + (hint ? ` — ${hint}` : '')
+const SLOT_STATUS: Record<string, string> = { signed: 'Signed', declined: 'Declined', invited: 'To sign', opened: 'To sign', pending: 'Waiting' }
+
+/** After a signature: go on to the person's next slot of this document, if there is one. */
+function afterSigned(result: SignResult, title: string): void {
+  const next = result.next_signer_id
+  if (next) {
+    const nextName = slots.value.find((x) => x.signer_id === next)?.party_name ?? 'your next signature'
+    toast.show({ kind: 'success', title, text: `Now sign as ${nextName}, with a different certificate.` })
+    void router?.push({ name: 'signing-sign', params: { signerId: next } })
+    return
+  }
+  toast.show({ kind: 'success', title, ...(result.submission_status === 'completed' ? { text: 'Every party has signed; the document is complete.' } : {}) })
+}
 const fileNames = computed(() => Object.fromEntries(Object.entries(s.uploads).map(([k, f]) => [k, f.name])))
 
 /** Wording of why the slot cannot sign right now (the session's reason). */
@@ -138,7 +163,7 @@ async function submitPin(value: string): Promise<void> {
   switch (out.kind) {
     case 'signed':
       pin.open = false
-      toast.show({ kind: 'success', title: 'Document signed', ...(out.result.submission_status === 'completed' ? { text: 'Every party has signed; the document is complete.' } : {}) })
+      afterSigned(out.result, 'Document signed')
       break
     case 'pin_invalid':
       pin.error = describeReason('pin_invalid')
@@ -167,7 +192,7 @@ async function submitPin(value: string): Promise<void> {
 // --- qualified card (BISS) ---
 const qesBusy = ref(false)
 function onQesSigned(result: SignResult): void {
-  toast.show({ kind: 'success', title: 'Document signed with your qualified card', ...(result.submission_status === 'completed' ? { text: 'Every party has signed; the document is complete.' } : {}) })
+  afterSigned(result, 'Document signed with your qualified card')
 }
 function onQesField(id: string): void {
   const f = s.fields.find((x) => x.id === id)
@@ -217,7 +242,7 @@ async function retry(): Promise<void> {
 </script>
 
 <template>
-  <UiPage :title="sess?.submission_name ?? 'Sign document'" :subtitle="sess ? `You sign as ${sess.party} · document version ${sess.document_version}` : undefined">
+  <UiPage :title="sess?.submission_name ?? 'Sign document'" :subtitle="sess ? `You sign as ${partyName} · document version ${sess.document_version}` : undefined">
     <template #before-title>
       <UiButton variant="text" icon="mdi-arrow-left" icon-only label="Back to documents to sign" data-test="sign-back" @click="router?.push({ name: 'signing-inbox' })" />
     </template>
@@ -241,14 +266,32 @@ async function retry(): Promise<void> {
         <template v-if="sess.reason === 'not_your_turn'">You get an e-mail when the signers before you have signed.</template>
       </UiAlert>
 
-      <UiAlert v-if="!signed && !declined && (certMissing || cert?.state === 'none')" kind="warning" title="Set up your signing certificate" data-test="sign-cert-missing">
+      <UiCard v-if="slots.length > 1" :title="`You sign this document ${slots.length} times`" data-test="sign-slots">
+        <p class="mb-2 text-sm text-base-content/80">Each signature must use a different certificate.</p>
+        <ol class="flex flex-col gap-1 text-sm">
+          <li v-for="(x, i) in slots" :key="x.signer_id" class="flex items-center gap-2" :data-test="'sign-slot-' + x.signer_id">
+            <UiIcon :name="x.status === 'signed' ? 'mdi-check-circle-outline' : i === slotIndex ? 'mdi-arrow-right' : 'mdi-clock-outline'" size="sm" :class="x.status === 'signed' ? 'text-success' : i === slotIndex ? 'text-primary' : 'text-base-content/50'" />
+            <span class="min-w-0 grow">
+              <span :class="i === slotIndex ? 'font-semibold' : ''">{{ i + 1 }}. {{ x.party_name }}</span>
+              <span class="block text-xs text-base-content/70">{{ needs(x.party_method, x.party_hint) }}</span>
+            </span>
+            <button v-if="i !== slotIndex" type="button" class="link link-primary text-xs" :data-test="'sign-slot-open-' + x.signer_id" @click="router?.push({ name: 'signing-sign', params: { signerId: x.signer_id } })">{{ SLOT_STATUS[x.status] ?? x.status }}</button>
+            <span v-else class="text-xs text-base-content/70">{{ SLOT_STATUS[x.status] ?? x.status }}</span>
+          </li>
+        </ol>
+      </UiCard>
+      <UiAlert v-if="!signed && !declined && method" kind="info" :title="needs(method, sess.party_hint)" data-test="sign-method">
+        This signature can only be made with {{ METHOD_LABELS[method] }}.
+      </UiAlert>
+
+      <UiAlert v-if="localAllowed && !signed && !declined && (certMissing || cert?.state === 'none')" kind="warning" title="Set up your signing certificate" data-test="sign-cert-missing">
         <p>Signing uses your personal certificate, protected by a PIN you choose. Set it up once, then come back to this document.</p>
         <UiButton size="sm" class="mt-2" icon="mdi-file-certificate-outline" data-test="sign-cert-setup" @click="setUpCertificate">Set up your certificate</UiButton>
       </UiAlert>
-      <UiAlert v-else-if="!signed && !declined && cert?.state === 'locked'" kind="error" title="Your certificate is locked" data-test="sign-cert-locked">
+      <UiAlert v-else-if="localAllowed && !signed && !declined && cert?.state === 'locked'" kind="error" title="Your certificate is locked" data-test="sign-cert-locked">
         Too many wrong PINs. You can sign again after {{ when(cert.locked_until) || 'a while' }}.
       </UiAlert>
-      <UiAlert v-else-if="!signed && !declined && (cert?.state === 'expired' || cert?.state === 'revoked')" kind="warning" :title="cert?.state === 'expired' ? 'Your certificate has expired' : 'Your certificate is revoked'" data-test="sign-cert-unusable">
+      <UiAlert v-else-if="localAllowed && !signed && !declined && (cert?.state === 'expired' || cert?.state === 'revoked')" kind="warning" :title="cert?.state === 'expired' ? 'Your certificate has expired' : 'Your certificate is revoked'" data-test="sign-cert-unusable">
         <p>Renew it or set up a new one on your certificate page, then come back.</p>
         <UiButton size="sm" class="mt-2" icon="mdi-file-certificate-outline" data-test="sign-cert-renew" @click="setUpCertificate">My certificate</UiButton>
       </UiAlert>
@@ -303,8 +346,8 @@ async function retry(): Promise<void> {
 
           <UiCard title="Sign">
             <div class="flex flex-col gap-2">
-              <UiButton block icon="mdi-key" :loading="s.signing" :disabled="qesBusy || (!certUsable && cert?.state !== 'none')" data-test="sign-submit" @click="startSign">Sign with my certificate</UiButton>
-              <div data-test="sign-qes-slot">
+              <UiButton v-if="localAllowed" block icon="mdi-key" :loading="s.signing" :disabled="qesBusy || (!certUsable && cert?.state !== 'none')" data-test="sign-submit" @click="startSign">Sign with my certificate</UiButton>
+              <div v-if="qesAllowed" data-test="sign-qes-slot">
                 <BissButton :signer-id="signerId" :check="checkFields" :disabled="s.signing" @signed="onQesSigned" @field="onQesField" @changed="onDocumentChanged" @busy="qesBusy = $event" />
               </div>
             </div>
